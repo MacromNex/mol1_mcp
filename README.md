@@ -1,174 +1,140 @@
 # Mol-1 MCP
 
-Tooling around [Mol-1](repo/Mol-1), an all-atom biomolecular structure
-prediction model (Molence Bio) covering proteins, DNA, RNA, ligands, ions
-and chemical modifications, with template-guided prediction and MSA/template
-preparation utilities.
+**All-atom biomolecular complex structure prediction via Docker**
 
-## Quick Start
+An MCP (Model Context Protocol) server wrapping [Mol-1](https://github.com/molence/Mol-1) (Molence Bio), an all-atom structure prediction model for proteins, DNA, RNA, ligands, ions and chemical modifications. The `mol-1-base` checkpoint and reference data are baked into the image:
+- Complex structure prediction with `mol pred` (protein, DNA, RNA, ligand, ion, modifications)
+- Template-guided prediction with inline JSON templates (e.g. nanobody–antigen)
+- MSA and structural template preparation (`mol prep`, `mol msa`)
+- PDB/CIF to Mol-1 input JSON conversion (`mol json`)
+- Background job versions of every use case, plus job tracking
 
-### Prerequisites
-- Mamba (used below; conda works identically)
-- Python 3.12 (repo supports 3.12–3.13; 3.12 was used here)
-- An NVIDIA GPU with a CUDA 13 driver (tested on 2x A100-PCIE-40GB, driver
-  580.173.02, CUDA 13.0). For an older CUDA 12 driver, install the `cuda12`
-  extra instead of `cuda`.
+## Quick Start with Docker
 
-### Installation
+### Approach 1: Pull Pre-built Image from GitHub
+```bash
+docker pull ghcr.io/macromnex/mol1_mcp:latest
+claude mcp add mol1 -- docker run -i --rm --user `id -u`:`id -g` --gpus all --ipc=host -v `pwd`:`pwd` ghcr.io/macromnex/mol1_mcp:latest
+```
 
-The following commands were run, in order, from the `mol1_mcp/` directory:
+### Approach 2: Build Docker Image Locally
+```bash
+git clone https://github.com/MacromNex/mol1_mcp.git
+cd mol1_mcp
+docker build -t mol1_mcp:latest .
+claude mcp add mol1 -- docker run -i --rm --user `id -u`:`id -g` --gpus all --ipc=host -v `pwd`:`pwd` mol1_mcp:latest
+```
+
+**Note:** Run from your project directory; `` `pwd` `` is mounted so the server can read your inputs and write outputs.
+Use absolute paths under that directory for input and output files.
+The image (~18 GB) includes the `mol-1-base` checkpoint (2.4 GB), the CCD reference data and the PDB seqres template database (`MOL_ROOT_DIR=/app/data`). Protein MSA search calls the public ColabFold MMseqs2 service, so the container needs outbound network access for predictions with MSAs and for MSA preparation.
+
+**Requirements:**
+- Docker with GPU support (`nvidia-docker` or Docker with NVIDIA runtime); the model build targets CUDA 13
+- Claude Code installed
+
+**About the Docker Flags:**
+- `-i` — Interactive mode for Claude Code
+- `--rm` — Automatically remove container after exit
+- `` --user `id -u`:`id -g` `` — Runs the container as your current user, so output files are owned by you (not root)
+- `--gpus all` — Grants access to all available GPUs
+- `--ipc=host` — Uses host IPC namespace for better performance
+- `-v` — Mounts your project directory so the container can access your data
+
+---
+
+## Verify Installation
+
+After adding the MCP server, you can verify it's working:
 
 ```bash
-# Step 1: Create the conda environment
-mamba create -p ./env python=3.12 -y
+# List registered MCP servers
+claude mcp list
 
-# Step 2: Activate the environment
-mamba activate ./env
-
-# Step 3: Install Mol-1 (editable) with the CUDA 13 extra, plus pytest/flake8
-pip install -e "./repo/Mol-1[cuda,dev]"
-
-# Step 4: Force-reinstall fastmcp for a clean install (MCP server dependency)
-pip install --force-reinstall --no-cache-dir fastmcp
-pip install loguru
-
-# Step 5: ninja is required to JIT-compile the fused LayerNorm CUDA extension
-# on first use (`mol doctor` does not trigger this; the first `mol pred` does).
-# Without it, inference fails with "RuntimeError: Ninja is required to load
-# C++ extensions".
-pip install ninja
-
-# Step 6: Preprocessing binaries for template search (mol pred --use_template,
-# mol prep). Keep the kalign3 pin: later Kalign releases align differently.
-mamba install -p ./env -c conda-forge -c bioconda --override-channels \
-  hmmer kalign3=3.3.5 -y
+# You should see 'mol1' in the output
 ```
 
-This installed **torch 2.13.0+cu130** and **triton 3.7.1** (the `cuda` extra's
-range is `torch>=2.11,<2.14`; it resolved to the newest compatible build
-rather than the exact `2.12.0` pin in `requirements.txt`, which is fine —
-`mol doctor` confirms both A100s are covered by this build).
+In Claude Code, you can now use all 15 Mol-1 tools:
+- `predict_complex_structure` — Predict an all-atom structure for a biomolecular complex
+- `predict_with_json_template` — Predict a complex using inline JSON templates instead of searched hits
+- `prepare_msa_and_templates` — Fill in whatever MSAs and structural templates an input JSON lacks
+- `search_msa_for_fasta` — Search protein MSAs for every record in a FASTA file
+- `structure_to_json` — Convert a deposited PDB/CIF structure into a Mol-1 input job JSON
+- `submit_complex_structure_prediction` — Submit an all-atom complex structure prediction as a background job
+- `submit_json_template_prediction` — Submit a template-guided prediction (inline JSON templates) as a job
+- `submit_msa_and_template_preparation` — Submit MSA + template preparation as a background job
+- `submit_msa_search_for_fasta` — Submit a FASTA MSA search as a background job
+- `submit_structure_to_json` — Submit a PDB/CIF to Mol-1 job JSON conversion as a background job
+- `get_job_status` — Get the status of a submitted job
+- `get_job_result` — Get the result of a finished job
+- `get_job_log` — Get the tail of a job's log
+- `cancel_job` — Request cancellation of a running job
+- `list_jobs` — List submitted jobs, most recent first
 
-### Reference data and checkpoint
+---
 
-```bash
-export MOL_ROOT_DIR="$(pwd)/data"
-mkdir -p "$MOL_ROOT_DIR"
-bash repo/Mol-1/scripts/database/download_mol_data.sh --inference_only   # ~0.3 GB
-mkdir -p "$MOL_ROOT_DIR/checkpoint"
-curl -o "$MOL_ROOT_DIR/checkpoint/mol-1-base.pt" \
-  https://mol-1-release.oss-cn-shanghai.aliyuncs.com/checkpoint/mol-1-base.pt  # ~2.4 GB
-python repo/Mol-1/scripts/check_mol_checkpoint.py --checkpoint "$MOL_ROOT_DIR/checkpoint/mol-1-base.pt"
-```
+## Next Steps
 
-`--inference_only` (the default) fetches `common.tar.gz` and
-`search_database.tar.gz`. The `--full` mode additionally fetches precomputed
-MSAs/templates for fine-tuning (9.8 GB / 46 GB extracted) and was **not**
-fetched here — this MCP is scoped to inference and MSA/template preparation,
-not fine-tuning.
+- **Detailed documentation**: See [detail.md](detail.md) for comprehensive guides on:
+  - Local setup with conda (alternative to Docker)
+  - Reference data and checkpoint download
+  - Verified use cases and directory structure
+  - Known installation issues
 
-### Running the MCP server
+---
 
-```bash
-mamba activate ./env
-export MOL_ROOT_DIR="$(pwd)/data"
-python src/server.py   # added in a later step
-```
+## Usage Examples
 
-### Verify
+Once registered, you can use the Mol-1 tools directly in Claude Code. Here are some common workflows:
 
-```bash
-export MOL_ROOT_DIR="$(pwd)/data"
-mol doctor
-```
-
-`mol doctor` is read-only and loads no model; it reported both GPUs covered
-by the installed build, all five preprocessing binaries on `PATH`, and the
-checkpoint/common data present. See [reports/step3_environment.md](reports/step3_environment.md)
-for the full report.
-
-## Verified Use Cases
-
-All five scripts below were run end-to-end against the live environment
-(GPU inference, ColabFold MSA search over the network, and local
-HMMER/Kalign template search all exercised).
-
-| Script | Description | Example Command |
-|--------|-------------|-----------------|
-| `examples/use_case_1_predict_complex.py` | Protein+ligand homodimer complex prediction (`mol pred`), with a precomputed MSA and template | `python examples/use_case_1_predict_complex.py --use_template` |
-| `examples/use_case_2_predict_nanobody_antigen_template.py` | Template-guided nanobody–antigen prediction using inline JSON templates (`mol pred --use_template true`) | `python examples/use_case_2_predict_nanobody_antigen_template.py` |
-| `examples/use_case_3_prep_msa_and_templates.py` | MSA + template preparation for an input lacking both (`mol prep`) | `python examples/use_case_3_prep_msa_and_templates.py` |
-| `examples/use_case_4_msa_search_fasta.py` | Protein MSA search from a FASTA file (`mol msa`) | `python examples/use_case_4_msa_search_fasta.py` |
-| `examples/use_case_5_structure_to_json.py` | Convert a PDB structure to Mol-1 input JSON (`mol json`) | `python examples/use_case_5_structure_to_json.py` |
-
-RNA MSA search (`--use_rna_msa true`) was **not** exercised: it needs three
-additional sequence databases (Rfam, RNAcentral, an NCBI `nt` RNA subset)
-that are tens of gigabytes and not part of the `--inference_only` download.
-
-See [reports/step3_use_cases.md](reports/step3_use_cases.md) for full
-input/output/parameter details per use case.
-
-## Installed Packages
-
-Key packages installed in `./env` (Python 3.12.16):
-- torch==2.13.0+cu130
-- triton==3.7.1
-- cuequivariance==0.10.0 / cuequivariance-torch==0.10.0 / cuequivariance-ops-cu13==0.10.0
-- biotite==1.7.1, biopython==1.88, rdkit==2026.9.3, gemmi==0.7.5
-- pandas==3.1.2, numpy==2.5.5, scipy==1.18.1, scikit-learn==1.9.1
-- pydantic==2.14.4, ml_collections==1.1.0
-- fastmcp==4.2.6, loguru==0.8.0
-- ninja==1.13.2 (JIT-compiles the fused LayerNorm CUDA extension)
-- pytest==9.2.0, flake8==7.5.0 (dev extra)
-- hmmer==3.4, kalign3==3.3.5 (conda packages, for template search)
-
-`molence` (the `mol` CLI) is installed editable from `repo/Mol-1`.
-
-## Directory Structure
+### Example 1: Protein–DNA Complex Prediction
 
 ```
-./
-├── README.md               # This file
-├── env/                    # Main conda environment (Python 3.12.16)
-├── src/                    # MCP server source code (added in a later step)
-├── examples/
-│   ├── use_case_*.py        # Standalone use case scripts
-│   └── data/                # Demo input data (see examples/README.md)
-├── reports/
-│   ├── step3_environment.md
-│   └── step3_use_cases.md
-└── repo/Mol-1/               # Original repository
+I have a protein–DNA complex described in /path/to/complex.json. Use submit_complex_structure_prediction with out_dir /path/to/results/mol1/, track the job until it completes, and report the pLDDT, pTM and ipTM from the confidence JSON.
 ```
+
+### Example 2: Nanobody–Antigen Prediction with a Template
+
+```
+Use predict_with_json_template on /path/to/nanobody_antigen.json, which has an inline template for the antigen chain, with out_dir /path/to/results/template/. Compare the confidence scores with a run without the template.
+```
+
+### Example 3: From a PDB Entry to a Prediction
+
+```
+Convert /path/to/7pzb.pdb to a Mol-1 input JSON with structure_to_json, then run prepare_msa_and_templates on the JSON and submit a structure prediction from the prepared input.
+```
+
+---
 
 ## Troubleshooting
 
-### Known Issues
-- **`RuntimeError: Ninja is required to load C++ extensions`** on the first
-  `mol pred`/`mol doctor`-triggered model load: `pip install ninja` into
-  `./env`. `mol doctor` itself does not import the model, so it does not
-  surface this until the first real inference.
-- **3 failing unit tests** in `repo/Mol-1/tests/test_dataset_vectorization.py`
-  (`TestMolGroupType::test_all_nan`, `test_basic`,
-  `TestCalcWeightsSortedEntityId::test_with_nan`): a pre-existing
-  version-sensitivity issue where `np.char.add` raises on NaN-containing
-  object arrays under the newer pandas/numpy actually resolved here
-  (pandas 3.1.2 / numpy 2.5.5) versus the `requirements.txt` pins (pandas
-  2.3.1 / numpy 2.4.4). It affects only training-data vectorization helpers,
-  not inference (`mol pred`/`mol json`/`mol msa`/`mol prep`), so it was left
-  unpatched. All 190 other tests pass (11 skipped, mostly network/training
-  tests).
-- `mol pred --use_template true` fetches missing template mmCIF structures
-  from PDBe on first use (cached under `$MOL_ROOT_DIR/mmcif/`) — needs
-  network access the first time a given PDB template is used.
+**Docker not found?**
+```bash
+docker --version  # Install Docker if missing
+```
 
-## Notes
+**GPU not accessible?**
+- Ensure NVIDIA Docker runtime is installed
+- Check with `docker run --gpus all ubuntu nvidia-smi`
 
-- `MOL_ROOT_DIR` must be exported (set here to `./data` under the MCP root)
-  before running any `mol` subcommand; it defaults to the home directory
-  otherwise.
-- Protein MSA search (`mol msa`, `mol prep`, and `mol pred` with
-  `--use_msa true`, the default) calls the public ColabFold MMseqs2 service
-  and needs outbound network access.
-- The fused LayerNorm CUDA extension JIT-compiles on the very first model
-  load per environment (~2.5 minutes here); it is cached afterward under
-  `~/.cache/torch_extensions/`.
+**Claude Code not found?**
+```bash
+# Install Claude Code
+npm install -g @anthropic-ai/claude-code
+```
+
+**The first prediction takes ~3 minutes longer than later ones?**
+- Mol-1 JIT-compiles its fused LayerNorm CUDA extension on first GPU use. The cache lives in `/tmp/torch_extensions` inside the container, so each new container (each Claude Code session, with `--rm`) compiles it once. Add `-v /some/cache/dir:/tmp/torch_extensions` to the `docker run` arguments to keep it between sessions.
+
+**`prepare_msa_and_templates` fails with a permission error?**
+- It writes the updated JSON next to `input_file`. Pass an input file under your mounted project directory, not one of the bundled examples under `/app/examples` (read-only in the image).
+
+**MSA search fails or hangs?**
+- Protein MSA search uses the public ColabFold MMseqs2 server. Check that the container has outbound network access.
+
+---
+
+## License
+
+Based on [Mol-1](https://github.com/molence/Mol-1) — Apache-2.0

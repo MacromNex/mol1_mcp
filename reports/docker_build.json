@@ -1,0 +1,44 @@
+{
+  "mcp_name": "mol1_mcp",
+  "image": "mol1_mcp:latest",
+  "image_size": "18.4GB",
+  "gpu": true,
+  "docker_args": [
+    "--gpus",
+    "all",
+    "--ipc=host"
+  ],
+  "docker_volumes": [],
+  "weights_baked": [
+    "data/checkpoint/mol-1-base.pt (mol-1-base, 2,393,615,173 bytes, 576.79M params)",
+    "data/common/components.cif",
+    "data/common/components.cif.rdkit_mol.pkl",
+    "data/common/obsolete_release_date.csv",
+    "data/common/obsolete_to_successor.json",
+    "data/common/release_date_cache.json",
+    "data/common/seq_to_pdb_index.json",
+    "data/common/clusters-by-entity-40.txt",
+    "data/search_database/pdb_seqres_20261001.fasta"
+  ],
+  "smoke_test": {
+    "initialize": "pass",
+    "tools_list": 15,
+    "sync_call": {
+      "tool": "structure_to_json",
+      "result": "pass",
+      "evidence": "mol json on examples/data/7pzb.pdb -> output_json with a real sequence-bearing proteinChain JSON (not a stub)"
+    },
+    "async_job": {
+      "tool": "submit_complex_structure_prediction",
+      "result": "pass",
+      "evidence": "GPU inference on 9fm7 template example: 576.79M-param model loaded from the baked checkpoint, 4 templates found, Model forward time 156.46s, peak device memory 13577 MiB, plddt=92.27 ptm=0.939 iptm=0.939 on the written CIF/confidence-JSON outputs"
+    }
+  },
+  "known_issues": [
+    "The Dockerfile downloads the reference data and the mol-1-base checkpoint at build time (upstream scripts/database/download_mol_data.sh --inference_only plus a sha256-verified checkpoint fetch) rather than COPYing ./data, because data/ is gitignored and a CI build from a clean checkout has no local copy. Rebuilt and re-smoke-tested after this change: 18.4GB image, structure_to_json and a GPU prediction both pass (plddt=90.94 ptm=0.955 iptm=0.990 on 8cnh-assembly1).",
+    "The fused LayerNorm CUDA extension (mol/model/layer_norm/torch_ext_compile.py) is JIT-compiled with nvcc on first GPU use and cached under $TORCH_EXTENSIONS_DIR (set to /tmp/torch_extensions here, since HOME=/tmp for non-root --user support). With `docker run --rm`, this cache is discarded between container runs, so every fresh container recompiles it (~3 min) before the first prediction; a long-lived container or a volume mounted at /tmp/torch_extensions avoids the repeat cost.",
+    "prepare_msa_and_templates / submit_msa_and_template_preparation write their updated input JSON next to input_file (scripts/use_case_3_prep_msa_and_templates.py). With the default bundled input_file (baked under /app/examples/data, read-only a+rX in the image) this fails; callers must pass an input_file under the mounted project directory (as the smoke tests here did) to get a writable sibling location.",
+    "Local environment report (reports/step3_environment.md) notes 3 pre-existing unit test failures in repo/Mol-1/tests/test_dataset_vectorization.py under newer numpy/pandas; unrelated to inference and not re-verified in Docker (not exercised by the MCP tools)."
+  ],
+  "status": "success"
+}
