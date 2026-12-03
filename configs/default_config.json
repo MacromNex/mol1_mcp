@@ -1,0 +1,7 @@
+{
+  "_description": "Shared defaults for mol1_mcp scripts/",
+  "_source": "reports/step3_environment.md (MOL_ROOT_DIR), reports/step3_use_cases.md (mol binary)",
+
+  "mol_binary": "mol",
+  "mol_root_dir": "data"
+}
