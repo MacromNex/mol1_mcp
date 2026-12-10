@@ -23,6 +23,7 @@ from typing import Any, Dict, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib.mol_cli import MCP_ROOT, emit_result, find_files, run_mol
+from lib.path_utils import resolve_allowed_directory, resolve_allowed_path
 
 DEFAULT_INPUT = MCP_ROOT / "examples/data/prot.fasta"
 
@@ -42,9 +43,8 @@ def run_msa_search_fasta(
         FileNotFoundError: If `input_file` does not exist.
         RuntimeError: If `mol msa` exits non-zero.
     """
-    input_file = Path(input_file)
-    if not input_file.exists():
-        raise FileNotFoundError(f"Input FASTA not found: {input_file}")
+    input_file = resolve_allowed_path(input_file, must_exist=True)
+    out_dir = resolve_allowed_directory(out_dir, create=True)
 
     args = ["msa", "-i", str(input_file), "-o", str(out_dir)]
 
@@ -53,7 +53,7 @@ def run_msa_search_fasta(
         raise RuntimeError(f"mol msa failed (exit code {result.returncode})")
 
     return {
-        "output_dir": str(Path(out_dir).resolve()),
+        "output_dir": str(out_dir),
         "output_files": find_files(out_dir, "*"),
         "out_dir": str(out_dir),
         "msa_index": str(Path(out_dir) / "msa_index.json"),

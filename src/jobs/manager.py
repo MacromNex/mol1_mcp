@@ -75,13 +75,27 @@ _RESULT_LOG_TAIL = 40
 class JobManager:
     """Run Mol-1 use-case scripts as subprocesses with durable metadata."""
 
-    def __init__(self, jobs_dir: Path | None = None):
+    def __init__(
+        self,
+        jobs_dir: Path | None = None,
+        *,
+        max_concurrent_jobs: int | None = None,
+    ):
         self.script_root = Path(__file__).resolve().parents[2]
         self.scripts_dir = self.script_root / "scripts"
         self.default_python = self.script_root / "env" / "bin" / "python"
         self.jobs_dir = resolve_allowed_directory(
             jobs_dir or self.script_root / "jobs", create=True
         )
+        if max_concurrent_jobs is None:
+            try:
+                max_concurrent_jobs = int(os.getenv("MOL1_MAX_CONCURRENT_JOBS", "1"))
+            except ValueError:
+                max_concurrent_jobs = 1
+        if max_concurrent_jobs < 1:
+            raise ValueError("max_concurrent_jobs must be at least 1")
+        self.max_concurrent_jobs = max_concurrent_jobs
+        self._admission = threading.BoundedSemaphore(max_concurrent_jobs)
         self._running: dict[str, subprocess.Popen] = {}
         self._lock = threading.RLock()
         self._recover_interrupted_jobs()
@@ -117,8 +131,35 @@ class JobManager:
         except json.JSONDecodeError:
             return None
 
+    @staticmethod
+    def _pid_matches_script(pid: int, script: str) -> bool:
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            return False
+        return script.encode() in cmdline
+
+    @staticmethod
+    def _terminate_pid(pid: int) -> None:
+        """Terminate a child process from a previous manager process."""
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            return
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+
     def _recover_interrupted_jobs(self) -> None:
-        """Mark jobs left RUNNING by a previous server process as failed."""
+        """Fail interrupted jobs and terminate owned orphan process groups."""
         for job_dir in self.jobs_dir.glob("*/"):
             metadata = self._load_metadata(job_dir.name)
             if not metadata:
@@ -127,17 +168,27 @@ class JobManager:
                 continue
             pid = metadata.get("child_pid")
             alive = False
+            owned = False
             if pid:
                 try:
-                    os.kill(int(pid), 0)
+                    pid = int(pid)
+                    os.kill(pid, 0)
                     alive = True
+                    owned = self._pid_matches_script(
+                        pid, str(metadata.get("script", ""))
+                    )
                 except (OSError, ValueError):
                     alive = False
-            if not alive:
-                metadata["status"] = JobStatus.FAILED.value
-                metadata["error"] = "Interrupted by a server restart"
-                metadata["completed_at"] = self._now()
-                self._save_metadata(job_dir.name, metadata)
+            if alive and owned:
+                self._terminate_pid(pid)
+            metadata["status"] = JobStatus.FAILED.value
+            metadata["error"] = "Interrupted by a server restart"
+            if alive and owned:
+                metadata["error"] += "; owned child process was terminated"
+            elif alive:
+                metadata["error"] += "; PID survived but did not match the job command"
+            metadata["completed_at"] = self._now()
+            self._save_metadata(job_dir.name, metadata)
 
     def _command_for(self, script: Path, args: dict[str, Any], python_exe: str | None) -> list[str]:
         python_path = Path(python_exe) if python_exe else self.default_python
@@ -236,60 +287,81 @@ class JobManager:
         python_exe: str | None,
         timeout_seconds: float | None,
     ) -> None:
+        self._admission.acquire()
         metadata = self._load_metadata(job_id) or {}
         log_file = job_dir / "job.log"
         result_path = job_dir / "result.json"
+        log_handle = None
+        process: subprocess.Popen | None = None
+        returncode: int | None = None
+        timeout_error: str | None = None
         try:
             command = self._command_for(script, args, python_exe)
             env = dict(os.environ)
             env["PYTHONNOUSERSITE"] = "1"
             env["MOL1_RESULT_PATH"] = str(result_path)
-            metadata.update({
-                "status": JobStatus.RUNNING.value,
-                "started_at": self._now(),
-                "command": command,
-            })
-            self._save_metadata(job_id, metadata)
-
-            with log_file.open("w") as log:
+            with self._lock:
+                metadata = self._load_metadata(job_id) or metadata
+                if metadata.get("cancel_requested"):
+                    metadata.update({
+                        "status": JobStatus.CANCELLED.value,
+                        "error": "Cancelled before process start",
+                        "returncode": -1,
+                        "completed_at": self._now(),
+                    })
+                    self._save_metadata(job_id, metadata)
+                    return
+                log_handle = log_file.open("w")
                 process = subprocess.Popen(
                     command, cwd=self.script_root, env=env,
-                    stdout=log, stderr=subprocess.STDOUT,
+                    stdout=log_handle, stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
-                with self._lock:
-                    self._running[job_id] = process
-                metadata["child_pid"] = process.pid
+                self._running[job_id] = process
+                metadata.update({
+                    "status": JobStatus.RUNNING.value,
+                    "started_at": self._now(),
+                    "command": command,
+                    "child_pid": process.pid,
+                })
                 self._save_metadata(job_id, metadata)
-                try:
-                    returncode = process.wait(timeout=timeout_seconds)
-                except subprocess.TimeoutExpired:
-                    self._terminate(process)
-                    returncode = -1
-                    metadata["error"] = f"Timed out after {timeout_seconds}s"
-
-            metadata = {**(self._load_metadata(job_id) or metadata)}
-            metadata["completed_at"] = self._now()
-            metadata["returncode"] = returncode
-            if metadata.get("cancel_requested"):
-                metadata["status"] = JobStatus.CANCELLED.value
-            elif returncode == 0:
-                metadata["status"] = JobStatus.COMPLETED.value
-            else:
-                # The use-case scripts raise RuntimeError and exit 1 when the
-                # `mol` CLI exits non-zero, so a tool failure surfaces here
-                # rather than as an empty success.
-                metadata["status"] = JobStatus.FAILED.value
-                if not metadata.get("error"):
-                    metadata["error"] = f"Process exited with code {returncode}"
+            try:
+                returncode = process.wait(timeout=timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timeout_error = f"Timed out after {timeout_seconds}s"
+                self._terminate(process)
+                returncode = -1
         except Exception as exc:  # noqa: BLE001 - surfaced to the caller as job state
-            metadata["status"] = JobStatus.FAILED.value
+            metadata = self._load_metadata(job_id) or metadata
             metadata["error"] = f"{type(exc).__name__}: {exc}"
-            metadata["completed_at"] = self._now()
         finally:
+            if log_handle is not None:
+                log_handle.close()
             with self._lock:
+                fresh = self._load_metadata(job_id) or metadata
+                if fresh.get("status") == JobStatus.RUNNING.value:
+                    fresh["completed_at"] = self._now()
+                    fresh["returncode"] = returncode
+                    if fresh.get("cancel_requested"):
+                        fresh["status"] = JobStatus.CANCELLED.value
+                    elif timeout_error:
+                        fresh["status"] = JobStatus.FAILED.value
+                        fresh["error"] = timeout_error
+                    elif returncode == 0:
+                        fresh["status"] = JobStatus.COMPLETED.value
+                    else:
+                        fresh["status"] = JobStatus.FAILED.value
+                        fresh["error"] = (
+                            fresh.get("error")
+                            or f"Process exited with code {returncode}"
+                        )
+                elif fresh.get("status") == JobStatus.PENDING.value:
+                    fresh["status"] = JobStatus.FAILED.value
+                    fresh.setdefault("error", "Job failed before process start")
+                    fresh["completed_at"] = self._now()
                 self._running.pop(job_id, None)
-            self._save_metadata(job_id, metadata)
+                self._save_metadata(job_id, fresh)
+            self._admission.release()
 
     @staticmethod
     def _terminate(process: subprocess.Popen) -> None:
@@ -344,6 +416,7 @@ class JobManager:
             try:
                 payload["result"] = json.loads(result_file.read_text())
             except json.JSONDecodeError:
+                payload["status"] = "error"
                 payload["error"] = "Result file is not valid JSON"
         elif job_status == JobStatus.COMPLETED.value:
             # Safety net: every use-case script calls emit_result(), so this
@@ -364,21 +437,22 @@ class JobManager:
         log_file = self._job_dir(job_id) / "job.log"
         if not log_file.is_file():
             return {"status": "success", "job_id": job_id, "lines": []}
+        tail = max(0, min(int(tail), 10_000))
         lines = log_file.read_text(errors="replace").splitlines()
         return {"status": "success", "job_id": job_id,
                 "lines": lines[-tail:] if tail > 0 else lines,
                 "total_lines": len(lines)}
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
-        metadata = self._load_metadata(job_id)
-        if metadata is None:
-            return {"status": "error", "error": f"Unknown job: {job_id}"}
-        if metadata.get("status") not in {JobStatus.PENDING.value, JobStatus.RUNNING.value}:
-            return {"status": "success", "job_id": job_id,
-                    "message": f"Job already {metadata.get('status')}"}
-        metadata["cancel_requested"] = True
-        self._save_metadata(job_id, metadata)
         with self._lock:
+            metadata = self._load_metadata(job_id)
+            if metadata is None:
+                return {"status": "error", "error": f"Unknown job: {job_id}"}
+            if metadata.get("status") not in {JobStatus.PENDING.value, JobStatus.RUNNING.value}:
+                return {"status": "success", "job_id": job_id,
+                        "message": f"Job already {metadata.get('status')}"}
+            metadata["cancel_requested"] = True
+            self._save_metadata(job_id, metadata)
             process = self._running.get(job_id)
         if process is not None:
             self._terminate(process)

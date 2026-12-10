@@ -23,6 +23,7 @@ from typing import Any, Dict, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib.mol_cli import MCP_ROOT, emit_result, find_files, run_mol
+from lib.path_utils import resolve_allowed_directory, resolve_allowed_path
 
 DEFAULT_INPUT = MCP_ROOT / "examples/data/7pzb.pdb"
 
@@ -42,9 +43,8 @@ def run_structure_to_json(
         FileNotFoundError: If `input_file` does not exist.
         RuntimeError: If `mol json` exits non-zero.
     """
-    input_file = Path(input_file)
-    if not input_file.exists():
-        raise FileNotFoundError(f"Input structure not found: {input_file}")
+    input_file = resolve_allowed_path(input_file, must_exist=True)
+    out_dir = resolve_allowed_directory(out_dir, create=True)
 
     args = ["json", "-i", str(input_file), "-o", str(out_dir)]
 
@@ -52,10 +52,10 @@ def run_structure_to_json(
     if result.returncode != 0:
         raise RuntimeError(f"mol json failed (exit code {result.returncode})")
 
-    output_json = Path(out_dir) / f"{input_file.stem}.json"
+    output_json = out_dir / f"{input_file.stem}.json"
 
     return {
-        "output_dir": str(Path(out_dir).resolve()),
+        "output_dir": str(out_dir),
         "output_files": find_files(out_dir, "*.json"),
         "out_dir": str(out_dir),
         "output_json": str(output_json),
