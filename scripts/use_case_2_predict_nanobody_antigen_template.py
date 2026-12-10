@@ -34,8 +34,8 @@ from lib.mol_cli import (
 from lib.path_utils import resolve_allowed_directory, resolve_allowed_path
 
 DEFAULT_INPUT = MCP_ROOT / "examples/data/example_with_json_template/demo_ab.json"
-DEFAULT_CYCLE = int(os.getenv("MOL1_DEFAULT_CYCLE", "2"))
-DEFAULT_STEP = int(os.getenv("MOL1_DEFAULT_STEP", "10"))
+DEFAULT_CYCLE = int(os.getenv("MOL1_DEFAULT_CYCLE", "5"))
+DEFAULT_STEP = int(os.getenv("MOL1_DEFAULT_STEP", "50"))
 DEFAULT_SAMPLE = int(os.getenv("MOL1_DEFAULT_SAMPLE", "1"))
 
 

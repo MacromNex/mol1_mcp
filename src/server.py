@@ -118,8 +118,8 @@ def _typed_response(model: type[BaseResponse], payload: dict[str, Any]):
     return model.model_validate(payload)
 
 
-DEFAULT_CYCLE = int(os.getenv("MOL1_DEFAULT_CYCLE", "2"))
-DEFAULT_STEP = int(os.getenv("MOL1_DEFAULT_STEP", "10"))
+DEFAULT_CYCLE = int(os.getenv("MOL1_DEFAULT_CYCLE", "5"))
+DEFAULT_STEP = int(os.getenv("MOL1_DEFAULT_STEP", "50"))
 DEFAULT_SAMPLE = int(os.getenv("MOL1_DEFAULT_SAMPLE", "1"))
 ASYNC_TIMEOUT = float(os.getenv("MOL1_ASYNC_TIMEOUT_SECONDS", "3600"))
 

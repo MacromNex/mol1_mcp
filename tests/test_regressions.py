@@ -247,8 +247,8 @@ class ContractAndPackagingRegressionTests(unittest.TestCase):
     def test_dockerfile_enables_t4_fallback_and_low_memory_defaults(self) -> None:
         source = (ROOT / "Dockerfile").read_text()
         self.assertIn("LAYERNORM_TYPE=torch", source)
-        self.assertIn("MOL1_DEFAULT_CYCLE=2", source)
-        self.assertIn("MOL1_DEFAULT_STEP=10", source)
+        self.assertIn("MOL1_DEFAULT_CYCLE=5", source)
+        self.assertIn("MOL1_DEFAULT_STEP=50", source)
         self.assertIn("MOL1_DEFAULT_SAMPLE=1", source)
 
     def test_quick_setup_is_clean_checkout_complete(self) -> None:
