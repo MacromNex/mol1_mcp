@@ -13,6 +13,10 @@ preparation utilities.
 - An NVIDIA GPU with a CUDA 13 driver (tested on 2x A100-PCIE-40GB, driver
   580.173.02, CUDA 13.0). For an older CUDA 12 driver, install the `cuda12`
   extra instead of `cuda`.
+- A CUDA 13 toolkit (`version.json` reports 13.x). `quick_setup.sh` prefers
+  `/usr/local/cuda-13.0` when both CUDA 12 and 13 are installed, sets
+  `CONDA_OVERRIDE_CUDA=13.0`, and fails fast with an explicit message if no
+  CUDA 13 toolkit is available.
 
 ### Installation
 
@@ -175,7 +179,8 @@ Key packages installed in `./env` (Python 3.12.16):
   before running any `mol` subcommand; it defaults to the home directory
   otherwise.
 - For Tesla T4/sm75, export `LAYERNORM_TYPE=torch`; the image sets this
-  portable fallback by default. Use the reduced memory settings in the
+  portable fallback by default, and the local registration command printed by
+  `quick_setup.sh` includes it. Use the reduced memory settings in the
   top-level README for 16 GB GPUs.
 - Protein MSA search (`mol msa`, `mol prep`, and `mol pred` with
   `--use_msa true`, the default) calls the public ColabFold MMseqs2 service

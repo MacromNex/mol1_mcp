@@ -133,7 +133,9 @@ npm install -g @anthropic-ai/claude-code
 **The first prediction takes ~3 minutes longer than later ones?**
 - Mol-1 JIT-compiles its fused LayerNorm CUDA extension on first GPU use. The cache lives in `/tmp/torch_extensions` inside the container, so each new container (each Claude Code session, with `--rm`) compiles it once. Add `-v /some/cache/dir:/tmp/torch_extensions` to the `docker run` arguments to keep it between sessions.
 - The image defaults to the portable PyTorch LayerNorm and validated 16 GB-GPU settings (`cycle=5`, `step=50`, `sample=1`). Override them only on a GPU with enough memory.
-- Tesla T4 (`sm_75`) is supported through the PyTorch LayerNorm fallback. Full 9fm7 defaults do not fit in 16 GB.
+- Tesla T4 (`sm_75`) is supported through the PyTorch LayerNorm fallback. The
+  local registration command printed by `quick_setup.sh` includes
+  `LAYERNORM_TYPE=torch`; full 9fm7 defaults do not fit in 16 GB.
 
 **`prepare_msa_and_templates` fails with a permission error?**
 - The server copies the bundled default input under `out_dir` before running `mol prep`. For a custom read-only input, provide a writable copy under the mounted project directory.
