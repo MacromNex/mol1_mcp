@@ -11,18 +11,23 @@ An MCP (Model Context Protocol) server wrapping [Mol-1](https://github.com/molen
 
 ## Quick Start with Docker
 
-### Approach 1: Pull Pre-built Image from GitHub
-```bash
-docker pull ghcr.io/macromnex/mol1_mcp:latest
-claude mcp add mol1 -- docker run -i --rm --user `id -u`:`id -g` --gpus all --ipc=host -v `pwd`:`pwd` ghcr.io/macromnex/mol1_mcp:latest
-```
-
-### Approach 2: Build Docker Image Locally
+### Approach 2: Build Docker Image Locally (recommended)
 ```bash
 git clone https://github.com/MacromNex/mol1_mcp.git
 cd mol1_mcp
 docker build -t mol1_mcp:latest .
-claude mcp add mol1 -- docker run -i --rm --user `id -u`:`id -g` --gpus all --ipc=host -v `pwd`:`pwd` mol1_mcp:latest
+claude mcp add mol1 -- docker run -i --rm --user `id -u`:`id -g` --gpus '"device=0"' --ipc=host -e MOL1_ALLOWED_ROOTS=/app:`pwd` -v `pwd`:`pwd` mol1_mcp:latest
+```
+
+### Approach 1: Pull the Private Pre-built Image
+
+The GHCR package may be private. Authenticate first and never put a token in
+this repository:
+
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+docker pull ghcr.io/macromnex/mol1_mcp:latest
+claude mcp add mol1 -- docker run -i --rm --user `id -u`:`id -g` --gpus '"device=0"' --ipc=host -e MOL1_ALLOWED_ROOTS=/app:`pwd` -v `pwd`:`pwd` ghcr.io/macromnex/mol1_mcp:latest
 ```
 
 **Note:** Run from your project directory; `` `pwd` `` is mounted so the server can read your inputs and write outputs.
@@ -37,9 +42,10 @@ The image (~18 GB) includes the `mol-1-base` checkpoint (2.4 GB), the CCD refere
 - `-i` — Interactive mode for Claude Code
 - `--rm` — Automatically remove container after exit
 - `` --user `id -u`:`id -g` `` — Runs the container as your current user, so output files are owned by you (not root)
-- `--gpus all` — Grants access to all available GPUs
+- `--gpus '"device=0"'` — Grants access to the selected GPU
 - `--ipc=host` — Uses host IPC namespace for better performance
 - `-v` — Mounts your project directory so the container can access your data
+- `MOL1_ALLOWED_ROOTS=/app:<project>` — Allows validated input/output paths under the mounted project
 
 ---
 
@@ -116,7 +122,7 @@ docker --version  # Install Docker if missing
 
 **GPU not accessible?**
 - Ensure NVIDIA Docker runtime is installed
-- Check with `docker run --gpus all ubuntu nvidia-smi`
+- Check with `docker run --gpus '"device=0"' ubuntu nvidia-smi`
 
 **Claude Code not found?**
 ```bash
@@ -126,9 +132,13 @@ npm install -g @anthropic-ai/claude-code
 
 **The first prediction takes ~3 minutes longer than later ones?**
 - Mol-1 JIT-compiles its fused LayerNorm CUDA extension on first GPU use. The cache lives in `/tmp/torch_extensions` inside the container, so each new container (each Claude Code session, with `--rm`) compiles it once. Add `-v /some/cache/dir:/tmp/torch_extensions` to the `docker run` arguments to keep it between sessions.
+- The image defaults to the portable PyTorch LayerNorm and validated 16 GB-GPU settings (`cycle=5`, `step=50`, `sample=1`). Override them only on a GPU with enough memory.
+- Tesla T4 (`sm_75`) is supported through the PyTorch LayerNorm fallback. The
+  local registration command printed by `quick_setup.sh` includes
+  `LAYERNORM_TYPE=torch`; full 9fm7 defaults do not fit in 16 GB.
 
 **`prepare_msa_and_templates` fails with a permission error?**
-- It writes the updated JSON next to `input_file`. Pass an input file under your mounted project directory, not one of the bundled examples under `/app/examples` (read-only in the image).
+- The server copies the bundled default input under `out_dir` before running `mol prep`. For a custom read-only input, provide a writable copy under the mounted project directory.
 
 **MSA search fails or hangs?**
 - Protein MSA search uses the public ColabFold MMseqs2 server. Check that the container has outbound network access.

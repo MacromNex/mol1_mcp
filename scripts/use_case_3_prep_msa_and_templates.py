@@ -17,14 +17,35 @@ Example:
     python scripts/use_case_3_prep_msa_and_templates.py
 """
 import argparse
+import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib.mol_cli import MCP_ROOT, emit_result, find_files, run_mol
+from lib.path_utils import resolve_allowed_directory, resolve_allowed_path
 
 DEFAULT_INPUT = MCP_ROOT / "examples/data/example_without_msa.json"
+
+
+def prepare_writable_input(
+    input_file: Union[str, Path],
+    out_dir: Union[str, Path],
+    *,
+    use_copy: bool = False,
+) -> Path:
+    """Return an allowed input path, copying it under out_dir when needed."""
+    out_dir = resolve_allowed_directory(out_dir, create=True)
+    source = resolve_allowed_path(input_file, must_exist=True)
+    needs_copy = use_copy or not os.access(source.parent, os.W_OK)
+    if not needs_copy:
+        return source
+    destination = out_dir / source.name
+    if destination.resolve() != source.resolve():
+        shutil.copy2(source, destination)
+    return destination
 
 
 def run_prep_msa_and_templates(
@@ -48,9 +69,12 @@ def run_prep_msa_and_templates(
         FileNotFoundError: If `input_file` does not exist.
         RuntimeError: If `mol prep` exits non-zero.
     """
-    input_file = Path(input_file)
-    if not input_file.exists():
-        raise FileNotFoundError(f"Input JSON not found: {input_file}")
+    out_dir = resolve_allowed_directory(out_dir, create=True)
+    input_file = prepare_writable_input(
+        input_file,
+        out_dir,
+        use_copy=Path(input_file).resolve() == DEFAULT_INPUT.resolve(),
+    )
 
     args = ["prep", "-i", str(input_file), "-o", str(out_dir)]
 
@@ -69,7 +93,7 @@ def run_prep_msa_and_templates(
     ]
 
     return {
-        "output_dir": str(Path(out_dir).resolve()),
+        "output_dir": str(out_dir),
         "output_files": find_files(out_dir, "*") + updated_jsons,
         "out_dir": str(out_dir),
         "updated_input_json": str(updated_input_json),

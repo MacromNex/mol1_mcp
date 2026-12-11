@@ -21,8 +21,25 @@ RUN mamba create -y -p /app/env python=3.12 \
         hmmer kalign3=3.3.5 \
     && mamba clean -afy
 
+# The upstream fast LayerNorm extension currently omits sm_75 (Tesla T4).
+# Use the tested PyTorch implementation unless an operator overrides it.
 ENV PATH=/app/env/bin:$PATH \
-    CUDA_HOME=/app/env
+    CUDA_HOME=/app/env \
+    LAYERNORM_TYPE=torch \
+    MOL1_DEFAULT_CYCLE=5 \
+    MOL1_DEFAULT_STEP=50 \
+    MOL1_DEFAULT_SAMPLE=1 \
+    MOL1_INFER_CHUNK_SIZE=64 \
+    MOL1_MSA_CHUNK_SIZE=64 \
+    MOL1_MSA_PAIR_TRANSITION_CHUNK_SIZE=64 \
+    MOL1_TRUNK_PAIRMIXER_TRANSITION_CHUNK_SIZE=32 \
+    MOL1_TRUNK_PAIRFORMER_TRANSITION_CHUNK_SIZE=32 \
+    MOL1_CONFIDENCE_PAIR_TRANSITION_CHUNK_SIZE=32 \
+    MOL1_SAMPLE_DIFFUSION_CHUNK_SIZE=1 \
+    MOL1_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE=64 \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+    MOL1_MAX_CONCURRENT_JOBS=1 \
+    MOL1_ASYNC_TIMEOUT_SECONDS=3600
 
 # Clone Mol-1 at the commit verified in the working local environment.
 RUN for i in 1 2 3; do \

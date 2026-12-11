@@ -13,12 +13,21 @@ preparation utilities.
 - An NVIDIA GPU with a CUDA 13 driver (tested on 2x A100-PCIE-40GB, driver
   580.173.02, CUDA 13.0). For an older CUDA 12 driver, install the `cuda12`
   extra instead of `cuda`.
+- A CUDA 13 toolkit (`version.json` reports 13.x). `quick_setup.sh` prefers
+  `/usr/local/cuda-13.0` when both CUDA 12 and 13 are installed, sets
+  `CONDA_OVERRIDE_CUDA=13.0`, and fails fast with an explicit message if no
+  CUDA 13 toolkit is available.
 
 ### Installation
 
 The following commands were run, in order, from the `mol1_mcp/` directory:
 
 ```bash
+# Step 0: Clone the pinned upstream source (required; repo/ is gitignored)
+mkdir -p repo
+git clone https://github.com/molence/Mol-1.git repo/Mol-1
+git -C repo/Mol-1 checkout e6e64866ee89640a91cef7ee777a85f1d8be03bb
+
 # Step 1: Create the conda environment
 mamba create -p ./env python=3.12 -y
 
@@ -26,17 +35,20 @@ mamba create -p ./env python=3.12 -y
 mamba activate ./env
 
 # Step 3: Install Mol-1 (editable) with the CUDA 13 extra, plus pytest/flake8
+# Preinstall the version range used by the `cuda` extra to avoid an unnecessary
+# torch 2.15 download followed by resolver backtracking.
+./env/bin/pip install "torch>=2.11,<2.14"
 pip install -e "./repo/Mol-1[cuda,dev]"
 
 # Step 4: Force-reinstall fastmcp for a clean install (MCP server dependency)
-pip install --force-reinstall --no-cache-dir fastmcp
-pip install loguru
+./env/bin/pip install --force-reinstall --no-cache-dir fastmcp==4.2.6
+./env/bin/pip install loguru==0.8.0
 
 # Step 5: ninja is required to JIT-compile the fused LayerNorm CUDA extension
 # on first use (`mol doctor` does not trigger this; the first `mol pred` does).
 # Without it, inference fails with "RuntimeError: Ninja is required to load
 # C++ extensions".
-pip install ninja
+./env/bin/pip install ninja==1.13.2
 
 # Step 6: Preprocessing binaries for template search (mol pred --use_template,
 # mol prep). Keep the kalign3 pin: later Kalign releases align differently.
@@ -166,6 +178,10 @@ Key packages installed in `./env` (Python 3.12.16):
 - `MOL_ROOT_DIR` must be exported (set here to `./data` under the MCP root)
   before running any `mol` subcommand; it defaults to the home directory
   otherwise.
+- For Tesla T4/sm75, export `LAYERNORM_TYPE=torch`; the image sets this
+  portable fallback by default, and the local registration command printed by
+  `quick_setup.sh` includes it. Use the reduced memory settings in the
+  top-level README for 16 GB GPUs.
 - Protein MSA search (`mol msa`, `mol prep`, and `mol pred` with
   `--use_msa true`, the default) calls the public ColabFold MMseqs2 service
   and needs outbound network access.

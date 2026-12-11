@@ -43,6 +43,35 @@ def run_mol(args: Sequence[str], cwd: Path = MCP_ROOT) -> subprocess.CompletedPr
     return subprocess.run(cmd, cwd=cwd, env=env)
 
 
+def inference_memory_args() -> List[str]:
+    """Return conservative memory controls for 16 GB GPUs.
+
+    These are passed explicitly because the upstream default settings target
+    larger GPUs. Operators can override every value through the environment.
+    """
+    return [
+        "--trimul_kernel", os.getenv("MOL1_TRIMUL_KERNEL", "torch"),
+        "--triatt_kernel", os.getenv("MOL1_TRIATT_KERNEL", "torch"),
+        "--infer_setting.chunk_size", os.getenv("MOL1_INFER_CHUNK_SIZE", "64"),
+        "--model.msa_module.msa_chunk_size",
+        os.getenv("MOL1_MSA_CHUNK_SIZE", "64"),
+        "--infer_setting.msa_pair_transition_chunk_size",
+        os.getenv("MOL1_MSA_PAIR_TRANSITION_CHUNK_SIZE", "64"),
+        "--infer_setting.trunk_pairmixer_transition_chunk_size",
+        os.getenv("MOL1_TRUNK_PAIRMIXER_TRANSITION_CHUNK_SIZE", "32"),
+        "--infer_setting.trunk_pairformer_transition_chunk_size",
+        os.getenv("MOL1_TRUNK_PAIRFORMER_TRANSITION_CHUNK_SIZE", "32"),
+        "--infer_setting.confidence_pair_transition_chunk_size",
+        os.getenv("MOL1_CONFIDENCE_PAIR_TRANSITION_CHUNK_SIZE", "32"),
+        "--infer_setting.sample_diffusion_chunk_size",
+        os.getenv("MOL1_SAMPLE_DIFFUSION_CHUNK_SIZE", "1"),
+        "--infer_setting.diffusion_conditioning_row_chunk_size",
+        os.getenv("MOL1_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE", "64"),
+        "--diffusion_cache_mode",
+        os.getenv("MOL1_DIFFUSION_CACHE_MODE", "shared"),
+    ]
+
+
 def load_jobs(input_file: Path) -> List[Dict[str, Any]]:
     """Load a mol pred/prep input JSON: a list of job dicts, each with a `name`."""
     return json.loads(Path(input_file).read_text())
